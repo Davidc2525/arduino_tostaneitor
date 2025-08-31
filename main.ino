@@ -1,6 +1,6 @@
 // Librerías necesarias para el proyecto ESP32.
 // arduino_secrets.h: Se espera que contenga credenciales de WiFi (SSID y Contraseña), aunque no se usa directamente en este snippet.
-#include "arduino_secrets.h" 
+#include "secrets.h" 
 // ESPmDNS.h: Para configurar el servicio mDNS (Multicast DNS), permitiendo acceder al ESP32 por un nombre de host (e.g., "esp32.local").
 #include <ESPmDNS.h>
 // WiFiManager.h: Biblioteca para gestionar automáticamente la conexión WiFi. Si no puede conectar, crea un punto de acceso para configuración.
@@ -73,8 +73,12 @@ WebSocketsServer webSocketsServer = WebSocketsServer(81);
 TaskHandle_t tempReadTaskHandle = NULL;    // Para la tarea de lectura de temperatura
 TaskHandle_t websocketSendTaskHandle = NULL; // Para la tarea de envío de datos por WebSocket
 TaskHandle_t ledStateTaskHandle = NULL;    // Para la tarea de control del LED de estado
+TaskHandle_t temp_in_serial_handle = NULL;    // Para la tarea de control del LED de estado
+TaskHandle_t read_serial_handle = NULL;    // Para la tarea de control del LED de estado
 
 
+//wifimanager 
+WiFiManager wm;
 
 
 /**
@@ -100,23 +104,9 @@ void connectToWiFi() {
   cur_state = state_3; // Actualiza el estado del LED a "WiFi conectado".
 }
 
-/**
- * @brief Función para conectar el ESP32 a WiFi usando WiFiManager.
- *
- * WiFiManager es una herramienta útil para configurar las credenciales WiFi de forma sencilla.
- * Si el ESP32 no puede conectar a una red conocida, creará un punto de acceso
- * con el nombre "Tostaineitor 3000" para que el usuario configure las credenciales.
- * Actualiza el estado del LED según el resultado de la conexión.
- */
-void connectToWifiManager() {
-  cur_state = state_1; // Estado inicial del LED.
-  WiFi.mode(WIFI_STA); // Establece el modo WiFi en Station (cliente), no como punto de acceso.
-
-  WiFiManager wm; // Crea una instancia de WiFiManager.
-  bool res;
-  // wm.resetSettings(); // Descomentar para resetear las credenciales WiFi guardadas.
-
-  // Intenta auto-conectar. Si no puede, crea un punto de acceso con el nombre "Tostaineitor 3000".
+void connectToWifi_(){
+   // Intenta auto-conectar. Si no puede, crea un punto de acceso con el nombre "Tostaineitor 3000".
+ bool res;
   res = wm.autoConnect("Tostaineitor 3000");
 
   if (!res) {
@@ -128,6 +118,23 @@ void connectToWifiManager() {
     Serial.println("connected.");
     cur_state = state_6; // Actualiza el estado del LED a "conectado".
   }
+}
+/**
+ * @brief Función para conectar el ESP32 a WiFi usando WiFiManager.
+ *
+ * WiFiManager es una herramienta útil para configurar las credenciales WiFi de forma sencilla.
+ * Si el ESP32 no puede conectar a una red conocida, creará un punto de acceso
+ * con el nombre "Tostaineitor 3000" para que el usuario configure las credenciales.
+ * Actualiza el estado del LED según el resultado de la conexión.
+ */
+
+
+void connectToWifiManager() {
+  cur_state = state_1; // Estado inicial del LED.
+  WiFi.mode(WIFI_STA); // Establece el modo WiFi en Station (cliente), no como punto de acceso.
+
+  connectToWifi_();
+ 
 }
 
 /**
@@ -200,9 +207,18 @@ void readTemperatureTask(void* parameter) {
     currentTemperatureC = thermocouple.readCelsius(); // Lee la temperatura del MAX6675.
     // tempK - 273.15; // Obtener temperatura en Celsius (línea remanente de la lógica del termistor NTC).
 
-    Serial.printf("Temperatura Actual: %.2f C\n", currentTemperatureC); // Imprime la temperatura.
+    //Serial.printf("Temperatura Actual: %.2f C\n", currentTemperatureC); // Imprime la temperatura.
 
     vTaskDelay(pdMS_TO_TICKS(200)); // Espera 200ms antes de la siguiente lectura.
+  }
+}
+
+void show_temp_in_serial(void* parameter) {
+  for (;;) { // Bucle infinito de la tarea.
+   
+    Serial.printf("Temperatura Actual: %.2f C\n", currentTemperatureC); // Imprime la temperatura.
+
+    vTaskDelay(pdMS_TO_TICKS(5000)); // Espera 5 segundos
   }
 }
 
@@ -228,10 +244,61 @@ void sendWebSocketDataTask(void* parameter) {
         serializeJson(doc, output);          // Serializa el documento JSON a una cadena.
 
         webSocketsServer.broadcastTXT(output); // Transmite la cadena JSON a todos los clientes conectados.
-        Serial.printf("Enviado via WebSocket: %s\n", output); // Imprime el JSON enviado.
+        //Serial.printf("Enviado via WebSocket: %s\n", output); // Imprime el JSON enviado.
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(1000)); // Espera 500ms antes de enviar el siguiente dato.
+    vTaskDelay(pdMS_TO_TICKS(1000)); // Espera 1s antes de enviar el siguiente dato.
+  }
+}
+
+void read_serial(void * params){
+
+  for(;;){
+      // Verifica si hay datos disponibles para leer
+    if (Serial.available() > 0) {
+      // Lee el byte entrante
+      char dato = Serial.read();
+  
+      // Imprime el dato en el monitor serial
+      Serial.print("Recibido: ");
+      Serial.println(dato);
+    }
+  }
+ 
+}
+
+// Handle de la tarea de lectura serial
+TaskHandle_t SerialReadTaskHandle = NULL;
+
+void serialReadTask(void *pvParameters) {
+  //(void) pvParameters; // Desactivar advertencia de parámetro no usado
+  String incomingData;
+
+  for (;;) {
+    if (Serial.available() > 0) {
+      // Lee todos los caracteres disponibles hasta un salto de línea
+      incomingData = Serial.readStringUntil('\n');
+       // Usa trim() para eliminar cualquier espacio en blanco o salto de linea al final
+      incomingData.trim();
+      
+      // Procesa la cadena de datos
+      if (incomingData.length() > 0) {
+       
+        if (incomingData.equals("temp")){
+           Serial.print("temperatura actual:");
+           Serial.println(currentTemperatureC);
+        }
+
+        if(incomingData.equals("wm_reset")){
+          wm.resetSettings();
+          Serial.println("wf manager reseted.");
+          connectToWifi_();
+        }
+      }
+    }
+    
+    // Cede el control al planificador para que otras tareas puedan ejecutarse
+    vTaskDelay(pdMS_TO_TICKS(10)); // Espera 10ms
   }
 }
 
@@ -247,6 +314,7 @@ void setup() {
   pinMode(thermistorPin, INPUT);  // Configura el pin del termistor como entrada (aunque no se usa con MAX6675).
   pinMode(LED, OUTPUT);           // Configura el pin del LED como salida.
 
+  
   cur_state = state_1; // Establece el estado inicial del LED.
 
   // Crea y lanza la tarea del LED en el núcleo 0.
@@ -259,6 +327,32 @@ void setup() {
     &ledStateTaskHandle,  // Handle de la tarea, para poder referenciarla.
     0                     // Núcleo donde se ejecutará la tarea (núcleo 0).
   );
+
+   // Crea y lanza la tarea del LED en el núcleo 0.
+ if(false){
+    xTaskCreatePinnedToCore(
+    show_temp_in_serial,  // Función de la tarea.
+    "temp in serial",     // Nombre descriptivo de la tarea.
+    2048,                 // Tamaño de la pila en bytes para la tarea.
+    NULL,                 // Parámetro que se pasa a la tarea (ninguno en este caso).
+    1,                    // Prioridad de la tarea (cuanto mayor, más prioridad).
+    &temp_in_serial_handle,// Handle de la tarea, para poder referenciarla.
+    0                     // Núcleo donde se ejecutará la tarea (núcleo 0).
+  );
+ }
+
+    // Crea la tarea de lectura serial
+  xTaskCreatePinnedToCore(
+    serialReadTask,          // Función de la tarea
+    "SerialRead",            // Nombre de la tarea (para depuración)
+    2048,                     // Tamaño de la pila de la tarea
+    NULL,                    // Parámetros de la tarea
+    2,                       // Prioridad de la tarea
+    &SerialReadTaskHandle,    // Handle de la tarea,
+    0
+  );
+
+
 
   // connectToWiFi(); // Opción alternativa para conectar a WiFi (usando SSID/password fijo).
   connectToWifiManager(); // Conecta a WiFi usando WiFiManager (preferido para flexibilidad).
@@ -314,6 +408,7 @@ void setup() {
  * para procesar los eventos de red de los servidores WebSocket y HTTP, respectivamente.
  * Esto asegura que los servidores respondan a las solicitudes entrantes.
  */
+
 void loop() {
   webSocketsServer.loop();  // Procesar eventos del servidor WebSocket.
   // El resto del loop está vacío porque las tareas de FreeRTOS manejan la lógica principal.
